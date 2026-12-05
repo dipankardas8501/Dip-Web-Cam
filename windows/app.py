@@ -13,7 +13,7 @@ import qrcode
 from PIL import Image, ImageOps, ImageTk
 
 import receiver
-import usb
+import usblink
 
 try:
     import pyvirtualcam
@@ -178,14 +178,14 @@ class App:
         poll()
 
     def connect_usb(self):
-        adb = usb.find_adb()
+        adb = usblink.find_adb()
         if not adb and not messagebox.askokcancel(
                 "USB connection",
                 "USB needs Google's Android platform-tools (about 7 MB).\n\n"
                 "Press OK to accept Google's terms and download it. The terms page will open."):
             return
         if not adb:
-            webbrowser.open(usb.TERMS)
+            webbrowser.open(usblink.TERMS)
         self.disconnect()
         self.usb_btn.state(["disabled"])
         self.status = "Setting up USB..."
@@ -193,7 +193,7 @@ class App:
 
         def work():
             try:
-                usb.forward(adb or usb.download_adb())
+                usblink.forward(adb or usblink.download_adb())
                 result.append(None)
             except Exception as e:
                 result.append(str(e))
@@ -284,7 +284,7 @@ class App:
 if __name__ == "__main__":
     if "--usbcheck" in sys.argv:
         # Used by the build to prove the adb download works.
-        sys.exit(usb.run(usb.find_adb() or usb.download_adb(), "version").returncode)
+        sys.exit(usblink.run(usblink.find_adb() or usblink.download_adb(), "version").returncode)
     if "--selftest" in sys.argv:
         # Used by the build to prove the packaged app can open the installed camera.
         # Also build the window and the QR dialog; an error here fails the build.

@@ -5,7 +5,7 @@ from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "windows"))
 import receiver
-import usb
+import usblink
 
 
 class LinkTest(unittest.TestCase):
@@ -67,7 +67,7 @@ class PairTest(unittest.TestCase):
 class HelperTest(unittest.TestCase):
     def test_usb_devices(self):
         out = "List of devices attached\nABC\tdevice\nemulator-5554\tdevice\nXY\tunauthorized\n\n"
-        self.assertEqual(usb.usb_devices(out), [("ABC", "device"), ("XY", "unauthorized")])
+        self.assertEqual(usblink.usb_devices(out), [("ABC", "device"), ("XY", "unauthorized")])
 
     def test_paste(self):
         self.assertEqual(receiver.parse_pasted("IP: 192.168.43.1 PIN: 012345"), ("192.168.43.1", "012345"))
