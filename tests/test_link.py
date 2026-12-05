@@ -1,0 +1,49 @@
+"""End to end: the PC receiver against the Android app's real server code. Needs a JDK."""
+import io, os, subprocess, sys, tempfile, time, unittest
+from PIL import Image
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "windows"))
+import receiver
+
+
+class LinkTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        jpg = os.path.join(cls.tmp.name, "f.jpg")
+        Image.new("RGB", (640, 480), "red").save(jpg)
+        with open(jpg, "rb") as f:
+            cls.jpeg = f.read()
+        subprocess.run(["javac", "-d", cls.tmp.name,
+                        os.path.join(ROOT, "android/app/src/main/java/com/dip/webcam/StreamServer.java"),
+                        os.path.join(ROOT, "tests/FakePhone.java")], check=True)
+        cls.proc = subprocess.Popen(["java", "-cp", cls.tmp.name, "FakePhone", jpg])
+        time.sleep(1.5)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.kill()
+        cls.proc.wait()
+        cls.tmp.cleanup()
+
+    def test_1_discovery(self):
+        found = receiver.discover(targets=("127.0.0.1",))
+        self.assertTrue(any(n == "Fake Phone" and p == 8088 for n, _, p in found), found)
+
+    def test_2_frames(self):
+        stream = receiver.frames("127.0.0.1", "123456")
+        for _ in range(30):
+            self.assertEqual(next(stream), self.jpeg)
+        stream.close()
+
+    def test_3_wrong_pin_then_lockout(self):
+        for _ in range(5):
+            with self.assertRaisesRegex(receiver.PinError, "Wrong PIN"):
+                next(receiver.frames("127.0.0.1", "000000"))
+        with self.assertRaisesRegex(receiver.PinError, "Too many"):
+            next(receiver.frames("127.0.0.1", "123456"))
+
+
+if __name__ == "__main__":
+    unittest.main()
