@@ -2,6 +2,9 @@ package com.dip.webcam;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.ImageFormat;
@@ -11,12 +14,15 @@ import android.graphics.YuvImage;
 import android.hardware.Camera;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.TextureView;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -59,20 +65,76 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         info.setBackgroundColor(0x99000000);
         info.setTextSize(18);
         info.setPadding(32, 24, 32, 24);
+        info.setTextIsSelectable(true);
         root.addView(info, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START));
 
-        Button flip = new Button(this);
-        flip.setText("Switch camera");
-        flip.setOnClickListener(v -> {
+        LinearLayout bar = new LinearLayout(this);
+        addButton(bar, "Switch camera", () -> {
             int count = Camera.getNumberOfCameras();
             if (count < 2) return;
             closeCamera();
             cameraId = (cameraId + 1) % count;
             openCamera();
         });
-        root.addView(flip, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+        addButton(bar, "Copy IP", () -> copy("IP", firstIp()));
+        addButton(bar, "Copy PIN", () -> copy("PIN", pin));
+        addButton(bar, "Share", this::share);
+        addButton(bar, "Hotspot", this::openHotspotSettings);
+        root.addView(bar, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
         setContentView(root);
     }
+
+    private void addButton(LinearLayout bar, String label, Runnable action) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setOnClickListener(v -> action.run());
+        bar.addView(b);
+    }
+
+    private void copy(String label, String value) {
+        if (value.isEmpty()) {
+            Toast.makeText(this, "No IP yet. Turn on the hotspot or Wi-Fi.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                .setPrimaryClip(ClipData.newPlainText(label, value));
+        Toast.makeText(this, label + " copied", Toast.LENGTH_SHORT).show();
+    }
+
+    private void share() {
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, "IP: " + firstIp() + " PIN: " + pin);
+        startActivity(Intent.createChooser(send, "Send IP and PIN to your PC"));
+    }
+
+    /** Apps may not switch the hotspot on themselves, so open the screen where the user can. */
+    private void openHotspotSettings() {
+        try {
+            startActivity(new Intent().setClassName("com.android.settings",
+                    "com.android.settings.TetherSettings"));
+        } catch (RuntimeException e) {
+            startActivity(new Intent(Settings.ACTION_WIRELESS_SETTINGS));
+        }
+    }
+
+    private static String firstIp() {
+        String all = localIp();
+        return all.isEmpty() ? "" : all.split(", ")[0];
+    }
+
+    /** The hotspot can be switched on while the app is open, so keep the address up to date. */
+    private final Runnable refresh = new Runnable() {
+        @Override
+        public void run() {
+            if (server == null) return;
+            String ip = localIp();
+            String text = "Dip Web Cam\nIP: " + (ip.isEmpty() ? "none yet (turn on Hotspot or Wi-Fi)" : ip)
+                    + "\nPIN: " + pin + "\nConnect the PC to this phone's hotspot or the same Wi-Fi.";
+            // Only on change, so a text selection is not cleared.
+            if (!text.contentEquals(info.getText())) info.setText(text);
+            info.postDelayed(this, 3000);
+        }
+    };
 
     @Override
     protected void onResume() {
@@ -95,6 +157,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     @Override
     protected void onPause() {
         closeCamera();
+        info.removeCallbacks(refresh);
         if (server != null) server.stop();
         server = null;
         super.onPause();
@@ -104,8 +167,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         server = new StreamServer(pin, Build.MODEL);
         try {
             server.start();
-            info.setText("Dip Web Cam\nIP: " + localIp() + "\nPIN: " + pin
-                    + "\nOpen Dip Web Cam on your PC (same Wi-Fi).");
+            refresh.run();
         } catch (IOException e) {
             server = null;
             info.setText("Could not start: " + e.getMessage());
@@ -117,6 +179,8 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         try {
             for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces())) {
                 if (!n.isUp() || n.isLoopback()) continue;
+                // Skip mobile data and VPN links: the PC cannot reach those.
+                if (n.getName().matches("(rmnet|ccmni|tun|ppp|v4-|dummy).*")) continue;
                 for (InetAddress a : Collections.list(n.getInetAddresses())) {
                     if (a instanceof Inet4Address && a.isSiteLocalAddress()) {
                         if (ips.length() > 0) ips.append(", ");
@@ -125,7 +189,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 }
             }
         } catch (IOException ignored) { }
-        return ips.length() == 0 ? "no Wi-Fi (USB still works)" : ips.toString();
+        return ips.toString();
     }
 
     private void openCamera() {

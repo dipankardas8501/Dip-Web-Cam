@@ -12,7 +12,20 @@ Open the **Actions** tab, pick the latest successful "Build APK and EXE" run, an
    so SmartScreen may warn (*More info > Run anyway*).
 2. **Phone:** install the APK (allow "install unknown apps") and allow camera access.
 
-## Connect (same Wi-Fi)
+## No router needed: phone hotspot
+1. On the phone, open Dip Web Cam, press **Hotspot** and turn the hotspot on.
+2. On the PC, join that hotspot (the PC needs Wi-Fi).
+3. Return to the phone app, then press **Find phone** on the PC.
+
+Video goes directly from phone to PC. Other PC programs may use your mobile data while joined, so
+mark the network as *metered* in Windows. No Wi-Fi on the PC? Turn on **USB tethering** instead.
+
+## Copy and paste
+**Copy IP**, **Copy PIN** and **Share** are on the phone. **Share** sends both; copy that message on
+the PC and press **Paste** to fill both boxes. Getting text to the PC needs a shared clipboard or a
+messaging app (usually internet too). Otherwise use **Find phone** and type the PIN.
+
+## Connect (hotspot or same Wi-Fi)
 1. Open the app on the phone. It shows an IP and a 6-digit PIN.
 2. On the PC press **Find phone**, type the PIN, press **Connect**.
 3. In Chrome, Edge, Firefox, Zoom, Teams and so on, choose **Dip Web Cam**.

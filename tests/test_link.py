@@ -44,6 +44,19 @@ class LinkTest(unittest.TestCase):
         with self.assertRaisesRegex(receiver.PinError, "Too many"):
             next(receiver.frames("127.0.0.1", "123456"))
 
+class HelperTest(unittest.TestCase):
+    def test_paste(self):
+        self.assertEqual(receiver.parse_pasted("IP: 192.168.43.1 PIN: 012345"), ("192.168.43.1", "012345"))
+        self.assertEqual(receiver.parse_pasted("192.168.43.1"), ("192.168.43.1", None))
+        self.assertEqual(receiver.parse_pasted("012345"), (None, "012345"))
+        self.assertEqual(receiver.parse_pasted("hello"), (None, None))
+
+    def test_subnet(self):
+        t = receiver.subnet_targets("192.168.43.20")
+        self.assertEqual(len(t), 253)
+        self.assertIn("192.168.43.1", t)
+        self.assertEqual(receiver.subnet_targets("127.0.0.1"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

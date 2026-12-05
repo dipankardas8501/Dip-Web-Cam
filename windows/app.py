@@ -73,6 +73,7 @@ class App:
         self.pin.pack(side="left")
         self.connect_btn = ttk.Button(bar, text="Connect", command=self.toggle)
         self.connect_btn.pack(side="left", padx=8)
+        ttk.Button(bar, text="Paste", command=self.paste).pack(side="left", padx=(0, 4))
         ttk.Button(bar, text="Rotate", command=self.do_rotate).pack(side="left")
         ttk.Button(bar, text="Mirror", command=self.do_mirror).pack(side="left", padx=4)
 
@@ -82,6 +83,18 @@ class App:
         self.label.pack(fill="x")
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.tick()
+
+    def paste(self):
+        try:
+            ip, pin = receiver.parse_pasted(self.root.clipboard_get())
+        except tk.TclError:
+            ip = pin = None
+        if ip:
+            self.host.set(ip)
+        if pin:
+            self.pin.delete(0, "end")
+            self.pin.insert(0, pin)
+        self.status = "Pasted." if ip or pin else "The clipboard has no IP or PIN."
 
     def do_rotate(self):
         self.rotate = (self.rotate + 90) % 360

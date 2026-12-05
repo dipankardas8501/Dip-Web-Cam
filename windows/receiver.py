@@ -1,5 +1,6 @@
 """Network side of Dip Web Cam: find phones and read their video."""
 import http.client
+import re
 import socket
 import time
 
@@ -12,7 +13,22 @@ class PinError(Exception):
     pass
 
 
-def discover(timeout=1.5, targets=("255.255.255.255",)):
+def parse_pasted(text):
+    """Pick an IPv4 address and a 6-digit PIN out of pasted text. Either may be None."""
+    ip = re.search(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])", text)
+    pin = re.search(r"(?<![\d.])\d{6}(?![\d.])", text)
+    return (ip and ip.group()), (pin and pin.group())
+
+
+def subnet_targets(addr):
+    """Every other address in the adapter's /24 network."""
+    if not addr or addr.startswith(("127.", "169.254.")):
+        return []
+    base = addr.rsplit(".", 1)[0]
+    return ["%s.%d" % (base, i) for i in range(1, 255) if "%s.%d" % (base, i) != addr]
+
+
+def discover(timeout=1.5, targets=None):
     """Return [(name, ip, port)] for phones that answer on the local network."""
     try:
         local = socket.gethostbyname_ex(socket.gethostname())[2]
@@ -29,7 +45,8 @@ def discover(timeout=1.5, targets=("255.255.255.255",)):
         except OSError:
             s.close()
             continue
-        for t in targets:
+        # Broadcast, then ask each address directly: hotspots and firewalls often drop broadcasts.
+        for t in targets or ["255.255.255.255"] + subnet_targets(addr):
             try:
                 s.sendto(b"DIPCAM_DISCOVER", (t, DISCOVERY_PORT))
             except OSError:
