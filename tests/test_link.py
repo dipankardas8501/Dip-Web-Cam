@@ -5,6 +5,7 @@ from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "windows"))
 import receiver
+import usb
 
 
 class LinkTest(unittest.TestCase):
@@ -43,8 +44,31 @@ class LinkTest(unittest.TestCase):
                 next(receiver.frames("127.0.0.1", "000000"))
         with self.assertRaisesRegex(receiver.PinError, "Too many"):
             next(receiver.frames("127.0.0.1", "123456"))
+class PairTest(unittest.TestCase):
+    def test_phone_code_pairs_with_pc(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["javac", "-d", tmp,
+                            os.path.join(ROOT, "android/app/src/main/java/com/dip/webcam/Pairing.java"),
+                            os.path.join(ROOT, "tests/PairClient.java")], check=True)
+            server = receiver.PairServer(port=0)
+
+            def send(token):
+                return subprocess.run(["java", "-cp", tmp, "com.dip.webcam.PairClient",
+                                       str(server.port), token, "012345"]).returncode
+
+            self.assertEqual(send("0" * 16), 1)
+            self.assertIsNone(server.result)
+            self.assertEqual(send(server.token), 0)
+            time.sleep(0.2)
+            self.assertEqual(server.result, ("127.0.0.1", "012345"))
+            server.close()
+
 
 class HelperTest(unittest.TestCase):
+    def test_usb_devices(self):
+        out = "List of devices attached\nABC\tdevice\nemulator-5554\tdevice\nXY\tunauthorized\n\n"
+        self.assertEqual(usb.usb_devices(out), [("ABC", "device"), ("XY", "unauthorized")])
+
     def test_paste(self):
         self.assertEqual(receiver.parse_pasted("IP: 192.168.43.1 PIN: 012345"), ("192.168.43.1", "012345"))
         self.assertEqual(receiver.parse_pasted("192.168.43.1"), ("192.168.43.1", None))

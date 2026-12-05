@@ -2,6 +2,7 @@ package com.dip.webcam;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
@@ -24,6 +25,12 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.google.zxing.BinaryBitmap;
+import com.google.zxing.PlanarYUVLuminanceSource;
+import com.google.zxing.ReaderException;
+import com.google.zxing.common.HybridBinarizer;
+import com.google.zxing.qrcode.QRCodeReader;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.Inet4Address;
@@ -42,6 +49,9 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     private StreamServer server;
     private int cameraId = 0;
     private String pin;
+    private int frames;
+    private boolean pairing;
+    private long nextScan;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -228,6 +238,9 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                             .compressToJpeg(new Rect(0, 0, w, h), 75, jpeg);
                     target.publish(jpeg.toByteArray());
                 }
+                else if (++frames % 15 == 0) {
+                    scan(data, w, h);
+                }
                 cam.addCallbackBuffer(data);
             });
             camera.startPreview();
@@ -235,6 +248,39 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             closeCamera();
             info.setText("Camera error: " + e.getMessage());
         }
+    }
+
+    /** While no PC is watching, look for the PC's QR code in the camera picture. */
+    private void scan(byte[] data, int w, int h) {
+        if (pairing || System.currentTimeMillis() < nextScan) return;
+        final Pairing found;
+        try {
+            found = Pairing.parse(new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(
+                    new PlanarYUVLuminanceSource(data, w, h, 0, 0, w, h, false)))).getText());
+        } catch (ReaderException e) {
+            return;
+        }
+        if (found == null) return;
+        pairing = true;
+        // Ask first: whoever receives the PIN can watch the camera.
+        new AlertDialog.Builder(this)
+                .setMessage("Connect this camera to the PC at " + found.ips[0] + "?\nOnly allow your own PC.")
+                .setPositiveButton("Connect", (d, which) -> new Thread(() -> {
+                    boolean ok = found.send(pin);
+                    runOnUiThread(() -> {
+                        Toast.makeText(this, ok ? "Paired with PC"
+                                : "Could not reach the PC. Same network? Or use USB.", Toast.LENGTH_LONG).show();
+                        endPairing();
+                    });
+                }).start())
+                .setNegativeButton("Cancel", (d, which) -> endPairing())
+                .setOnCancelListener(d -> endPairing())
+                .show();
+    }
+
+    private void endPairing() {
+        pairing = false;
+        nextScan = System.currentTimeMillis() + 5000;
     }
 
     private void closeCamera() {

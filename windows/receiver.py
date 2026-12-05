@@ -1,16 +1,72 @@
 """Network side of Dip Web Cam: find phones and read their video."""
 import http.client
 import re
+import secrets
 import socket
+import threading
 import time
 
 HTTP_PORT = 8088
 DISCOVERY_PORT = 8089
 MAX_FRAME = 8 * 1024 * 1024
+PAIR_PORT = 8090
 
 
 class PinError(Exception):
     pass
+
+
+def local_ips():
+    try:
+        found = socket.gethostbyname_ex(socket.gethostname())[2]
+    except OSError:
+        return []
+    return [ip for ip in found if not ip.startswith(("127.", "169.254."))]
+
+
+class PairServer:
+    """Waits for a phone that scanned our QR code. `result` becomes (phone_ip, pin)."""
+
+    def __init__(self, port=PAIR_PORT):
+        self.token = secrets.token_hex(8)
+        self.result = None
+        self.sock = socket.socket()
+        self.sock.bind(("", port))
+        self.sock.listen()
+        self.sock.settimeout(0.5)
+        self.port = self.sock.getsockname()[1]
+        self.closed = False
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def qr_text(self, ips):
+        return "DIPCAM1|%s|%d|%s" % (",".join(ips), self.port, self.token)
+
+    def _run(self):
+        while not self.closed and not self.result:
+            try:
+                conn, (ip, _) = self.sock.accept()
+                with conn:
+                    conn.settimeout(2)
+                    parts = conn.makefile("rb").readline(100).decode("ascii").split()
+                    if (len(parts) == 3 and parts[:2] == ["PAIR", self.token]
+                            and re.fullmatch(r"\d{6}", parts[2])):
+                        conn.sendall(b"OK\n")
+                        self.result = (ip, parts[2])
+            except (OSError, UnicodeError):
+                pass
+        self.sock.close()
+
+    def close(self):
+        self.closed = True
+
+
+def explain(error):
+    """Turn a network error into something the user can act on."""
+    if isinstance(error, ConnectionRefusedError):
+        return "The phone refused. Open the app on the phone and keep it on screen."
+    if isinstance(error, (socket.timeout, TimeoutError)):
+        return "No answer. Check both are on the same hotspot or Wi-Fi, or press USB."
+    return "%s" % error
 
 
 def parse_pasted(text):

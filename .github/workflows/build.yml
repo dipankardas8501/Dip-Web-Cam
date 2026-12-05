@@ -33,6 +33,8 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "installer failed" }
           $a = Start-Process "$env:ProgramFiles\Dip Web Cam\DipWebCam.exe" -ArgumentList '--selftest' -Wait -PassThru
           if ($a.ExitCode -ne 0) { throw "installed app cannot open the camera" }
+          $u = Start-Process "$env:ProgramFiles\Dip Web Cam\DipWebCam.exe" -ArgumentList '--usbcheck' -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "adb download failed" }
           python tests\vcam_check.py
           if ($LASTEXITCODE -ne 0) { throw "camera readback failed" }
       - uses: actions/upload-artifact@v4

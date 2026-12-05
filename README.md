@@ -12,6 +12,10 @@ Open the **Actions** tab, pick the latest successful "Build APK and EXE" run, an
    so SmartScreen may warn (*More info > Run anyway*).
 2. **Phone:** install the APK (allow "install unknown apps") and allow camera access.
 
+## Connect by QR
+Phone and PC on the same hotspot or Wi-Fi: press **Connect by QR** on the PC, point the phone app's
+camera at the code, and tap **Connect** on the phone.
+
 ## No router needed: phone hotspot
 1. On the phone, open Dip Web Cam, press **Hotspot** and turn the hotspot on.
 2. On the PC, join that hotspot (the PC needs Wi-Fi).
@@ -32,8 +36,15 @@ messaging app (usually internet too). Otherwise use **Find phone** and type the 
    Restart the browser or app if it was already open.
 
 ## Connect by USB
-Enable USB debugging on the phone, install Android platform-tools on the PC, then run
-`adb forward tcp:8088 tcp:8088` and use `127.0.0.1` as the phone IP.
+1. On the phone, turn on **Developer options** (tap *Build number* 7 times in *About phone*), then
+   enable **USB debugging**.
+2. Plug in the cable, open the phone app, press **Connect by USB** on the PC and tap **Allow** on the phone.
+3. Enter the PIN once if asked.
+
+The first time, the PC app downloads Google's platform-tools (needs internet).
+
+## Not connected?
+Keep the phone app on screen, put both on the same network, turn off VPNs, or use USB.
 
 ## Limits
 - Video only, no microphone.

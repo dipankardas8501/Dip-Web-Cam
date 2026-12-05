@@ -5,12 +5,15 @@ import os
 import sys
 import threading
 import tkinter as tk
-from tkinter import ttk
+import webbrowser
+from tkinter import messagebox, ttk
 
 import numpy as np
+import qrcode
 from PIL import Image, ImageOps, ImageTk
 
 import receiver
+import usb
 
 try:
     import pyvirtualcam
@@ -77,6 +80,12 @@ class App:
         ttk.Button(bar, text="Rotate", command=self.do_rotate).pack(side="left")
         ttk.Button(bar, text="Mirror", command=self.do_mirror).pack(side="left", padx=4)
 
+        bar2 = ttk.Frame(root, padding=(8, 0, 8, 8))
+        bar2.pack(fill="x")
+        ttk.Button(bar2, text="Connect by QR", command=self.show_qr).pack(side="left")
+        self.usb_btn = ttk.Button(bar2, text="Connect by USB", command=self.connect_usb)
+        self.usb_btn.pack(side="left", padx=8)
+
         self.view = tk.Canvas(root, width=640, height=360, bg="black", highlightthickness=0)
         self.view.pack()
         self.label = ttk.Label(root, padding=8)
@@ -121,6 +130,90 @@ class App:
                 self.status = "Phone found. Enter its PIN and press Connect."
             else:
                 self.status = "No phone found. Type the IP shown on the phone."
+        done()
+
+    def disconnect(self):
+        if self.stop_event:
+            self.toggle()
+
+    def show_qr(self):
+        ips = receiver.local_ips()
+        if not ips:
+            self.status = "This PC has no network. Join the phone's hotspot or Wi-Fi, or use USB."
+            return
+        try:
+            server = receiver.PairServer()
+        except OSError:
+            self.status = "QR window is already open, or port 8090 is in use."
+            return
+        win = tk.Toplevel(self.root)
+        win.title("Scan with Dip Web Cam")
+        img = qrcode.make(server.qr_text(ips)).get_image().convert("RGB")
+        photo = ImageTk.PhotoImage(img.resize((360, 360), Image.NEAREST))
+        label = ttk.Label(win, image=photo)
+        label.image = photo
+        label.pack()
+        ttk.Label(win, text="Open the phone app and point its camera here.", padding=8).pack()
+
+        def close():
+            server.close()
+            win.destroy()
+
+        def poll():
+            if not win.winfo_exists():
+                server.close()
+                return
+            if server.result:
+                ip, pin = server.result
+                close()
+                self.disconnect()
+                self.host.set(ip)
+                self.pin.delete(0, "end")
+                self.pin.insert(0, pin)
+                self.toggle()
+                return
+            self.root.after(200, poll)
+
+        win.protocol("WM_DELETE_WINDOW", close)
+        poll()
+
+    def connect_usb(self):
+        adb = usb.find_adb()
+        if not adb and not messagebox.askokcancel(
+                "USB connection",
+                "USB needs Google's Android platform-tools (about 7 MB).\n\n"
+                "Press OK to accept Google's terms and download it. The terms page will open."):
+            return
+        if not adb:
+            webbrowser.open(usb.TERMS)
+        self.disconnect()
+        self.usb_btn.state(["disabled"])
+        self.status = "Setting up USB..."
+        result = []
+
+        def work():
+            try:
+                usb.forward(adb or usb.download_adb())
+                result.append(None)
+            except Exception as e:
+                result.append(str(e))
+
+        def done():
+            if not result:
+                self.root.after(100, done)
+                return
+            self.usb_btn.state(["!disabled"])
+            if result[0]:
+                self.status = result[0]
+                return
+            self.disconnect()
+            self.host.set("127.0.0.1")
+            if len(self.pin.get().strip()) == 6:
+                self.toggle()
+            else:
+                self.status = "USB ready. Enter the phone's PIN and press Connect."
+
+        threading.Thread(target=work, daemon=True).start()
         done()
 
     def toggle(self):
@@ -168,7 +261,7 @@ class App:
                     return
                 except Exception as e:
                     if not stop.is_set():
-                        self.status = "Not connected (%s). Retrying..." % e
+                        self.status = "Not connected: %s Retrying..." % receiver.explain(e)
                 stop.wait(2)
         finally:
             if cam:
@@ -189,8 +282,19 @@ class App:
 
 
 if __name__ == "__main__":
+    if "--usbcheck" in sys.argv:
+        # Used by the build to prove the adb download works.
+        sys.exit(usb.run(usb.find_adb() or usb.download_adb(), "version").returncode)
     if "--selftest" in sys.argv:
         # Used by the build to prove the packaged app can open the installed camera.
+        # Also build the window and the QR dialog; an error here fails the build.
+        window = tk.Tk()
+        app = App(window)
+        app.show_qr()
+        window.update()
+        if not any(isinstance(w, tk.Toplevel) for w in window.winfo_children()):
+            sys.exit(2)
+        window.destroy()
         cam = open_virtual_camera()[0]
         if cam:
             cam.close()
