@@ -4,13 +4,15 @@ import json
 import os
 import sys
 import threading
+import time
 import tkinter as tk
 import webbrowser
 from tkinter import messagebox, ttk
 
 import numpy as np
 import qrcode
-from PIL import Image, ImageOps, ImageTk
+import sounddevice
+from PIL import Image, ImageDraw, ImageOps, ImageTk
 
 import receiver
 import usblink
@@ -34,6 +36,23 @@ def prepare(jpeg, rotate, mirror):
     return ImageOps.pad(img, SIZE, color="black")
 
 
+def placeholder():
+    """What other apps see while no phone video is arriving."""
+    img = Image.new("RGB", SIZE, (24, 28, 34))
+    draw = ImageDraw.Draw(img)
+    draw.text((640, 320), "Dip Web Cam", fill="white", font_size=72, anchor="mm")
+    draw.text((640, 420), "Phone not connected", fill=(255, 190, 90), font_size=44, anchor="mm")
+    return img
+
+
+def cable_device():
+    """Index of VB-CABLE's playback side, which apps then hear as a microphone."""
+    for i, dev in enumerate(sounddevice.query_devices()):
+        if dev["max_output_channels"] and "CABLE Input" in dev["name"]:
+            return i
+    return None
+
+
 def open_virtual_camera():
     if pyvirtualcam is None:
         return None, "Preview only: virtual camera support is missing."
@@ -54,6 +73,9 @@ class App:
         self.rotate = 0
         self.mirror = False
         self.phones = {}
+        self.quit = False
+        self.cam_status = ""
+        self.mic_status = ""
         try:
             with open(CONFIG, encoding="utf-8") as f:
                 saved = json.load(f)
@@ -86,9 +108,14 @@ class App:
         self.usb_btn = ttk.Button(bar2, text="Connect by USB", command=self.connect_usb)
         self.usb_btn.pack(side="left", padx=8)
 
+        self.mic = tk.BooleanVar(value=False)
+        ttk.Checkbutton(bar2, text="Phone microphone", variable=self.mic).pack(side="left", padx=8)
+        ttk.Button(bar2, text="Get audio driver",
+                   command=lambda: webbrowser.open("https://vb-audio.com/Cable/")).pack(side="left")
+
         self.view = tk.Canvas(root, width=640, height=360, bg="black", highlightthickness=0)
         self.view.pack()
-        self.label = ttk.Label(root, padding=8)
+        self.label = ttk.Label(root, padding=8, wraplength=620)
         self.label.pack(fill="x")
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.tick()
@@ -240,44 +267,83 @@ class App:
         self.status = "Connecting..."
         threading.Thread(target=self.run, args=(host, port, pin, self.stop_event), daemon=True).start()
 
-    def run(self, host, port, pin, stop):
-        cam, cam_status = open_virtual_camera()
-        try:
-            while not stop.is_set():
-                try:
-                    for jpeg in receiver.frames(host, pin, port):
-                        if stop.is_set():
+    def feed_camera(self):
+        """Owns the virtual camera while the app is open, so it never shows the driver's pattern."""
+        cam, self.cam_status = open_virtual_camera()
+        if not cam:
+            self.status = self.cam_status
+            return
+        idle = np.asarray(placeholder())
+        while not self.quit:
+            img = self.latest
+            cam.send(idle if img is None else np.asarray(img))
+            time.sleep(1 / 30)
+        cam.close()
+
+    def play_audio(self, host, port, pin, stop, video_done):
+        """Plays the phone's microphone into VB-CABLE while the box is ticked."""
+        while not (stop.is_set() or video_done.is_set()):
+            if not self.mic.get():
+                self.mic_status = ""
+                stop.wait(0.5)
+                continue
+            try:
+                device = cable_device()
+                if device is None:
+                    self.mic_status = "Mic needs VB-CABLE: press Get audio driver, install, restart PC."
+                    stop.wait(2)
+                    continue
+                with sounddevice.RawOutputStream(samplerate=16000, channels=1, dtype="int16",
+                                                 device=device) as out:
+                    for chunk in receiver.audio(host, pin, port):
+                        if stop.is_set() or video_done.is_set() or not self.mic.get():
                             break
-                        img = prepare(jpeg, self.rotate, self.mirror)
-                        if cam:
-                            cam.send(np.asarray(img))
-                        self.latest = img
-                        self.status = cam_status
-                    if not stop.is_set():
-                        self.status = "Phone stopped sending. Reconnecting..."
-                except receiver.PinError as e:
-                    # Do not retry: repeated wrong PINs lock the phone.
-                    self.status = str(e) + " Press Disconnect and try again."
-                    return
-                except Exception as e:
-                    if not stop.is_set():
-                        self.status = "Not connected: %s Retrying..." % receiver.explain(e)
+                        self.mic_status = "Mic: choose 'CABLE Output' in your app."
+                        out.write(chunk[:len(chunk) // 2 * 2])
+            except Exception as e:
+                self.mic_status = "Mic not working (%s). Allow microphone on the phone." % e
                 stop.wait(2)
-        finally:
-            if cam:
-                cam.close()
+
+    def run(self, host, port, pin, stop):
+        while not stop.is_set():
+            video_done = threading.Event()
+            started = False
+            try:
+                for jpeg in receiver.frames(host, pin, port):
+                    if stop.is_set():
+                        break
+                    self.latest = prepare(jpeg, self.rotate, self.mirror)
+                    self.status = "Connected. " + self.cam_status
+                    if not started:
+                        started = True
+                        threading.Thread(target=self.play_audio, daemon=True,
+                                         args=(host, port, pin, stop, video_done)).start()
+                if not stop.is_set():
+                    self.status = "Phone stopped sending. Reconnecting..."
+            except receiver.PinError as e:
+                # Do not retry: repeated wrong PINs lock the phone.
+                self.status = str(e) + " Press Disconnect and try again."
+                return
+            except Exception as e:
+                if not stop.is_set():
+                    self.status = "Not connected: %s Retrying..." % receiver.explain(e)
+            finally:
+                video_done.set()
+                self.latest = None
+            stop.wait(2)
 
     def tick(self):
         self.view.delete("all")
         if self.latest is not None and self.stop_event:
             self.photo = ImageTk.PhotoImage(self.latest.resize((640, 360)))
             self.view.create_image(0, 0, image=self.photo, anchor="nw")
-        self.label["text"] = self.status
+        self.label["text"] = (self.status + "  " + self.mic_status).strip()
         self.root.after(50, self.tick)
 
     def close(self):
         if self.stop_event:
             self.stop_event.set()
+        self.quit = True
         self.root.after(200, self.root.destroy)
 
 
@@ -287,6 +353,8 @@ if __name__ == "__main__":
         sys.exit(usblink.run(usblink.find_adb() or usblink.download_adb(), "version").returncode)
     if "--selftest" in sys.argv:
         # Used by the build to prove the packaged app can open the installed camera.
+        placeholder()
+        sounddevice.query_devices()
         # Also build the window and the QR dialog; an error here fails the build.
         window = tk.Tk()
         app = App(window)
@@ -300,5 +368,6 @@ if __name__ == "__main__":
             cam.close()
         sys.exit(0 if cam else 1)
     window = tk.Tk()
-    App(window)
+    app = App(window)
+    threading.Thread(target=app.feed_camera, daemon=True).start()
     window.mainloop()

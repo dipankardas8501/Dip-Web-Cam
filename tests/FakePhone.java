@@ -7,6 +7,8 @@ public class FakePhone {
         StreamServer s = new StreamServer("123456", "Fake|Phone");
         s.start();
         byte[] jpeg = Files.readAllBytes(Paths.get(args[0]));
-        while (true) { s.publish(jpeg); Thread.sleep(33); }
+        byte[] sound = new byte[640];
+        java.util.Arrays.fill(sound, (byte) 7);
+        while (true) { s.publish(jpeg); s.publishAudio(sound); Thread.sleep(20); }
     }
 }

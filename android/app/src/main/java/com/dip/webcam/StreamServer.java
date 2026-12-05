@@ -16,6 +16,7 @@ public class StreamServer {
     private final Object lock = new Object();
     private final AtomicInteger clients = new AtomicInteger();
     private final java.util.Set<Socket> sockets = ConcurrentHashMap.newKeySet();
+    private final java.util.Set<BlockingQueue<byte[]>> listeners = ConcurrentHashMap.newKeySet();
     private byte[] frame;
     private long seq;
     private int failures;
@@ -52,6 +53,15 @@ public class StreamServer {
     }
 
     public boolean hasClients() { return clients.get() > 0; }
+
+    public boolean hasAudioClients() { return !listeners.isEmpty(); }
+
+    /** 16 kHz mono 16-bit PCM. A slow listener loses old sound instead of falling behind. */
+    public void publishAudio(byte[] pcm) {
+        for (BlockingQueue<byte[]> q : listeners) {
+            while (!q.offer(pcm)) q.poll();
+        }
+    }
 
     public void publish(byte[] jpeg) {
         synchronized (lock) {
@@ -114,10 +124,12 @@ public class StreamServer {
             String[] parts = request.split(" ");
             if (parts.length < 2 || !parts[0].equals("GET")) { status(out, 400); return; }
             String path = parts[1];
-            if (!path.startsWith("/video")) { status(out, 404); return; }
+            boolean audio = path.startsWith("/audio");
+            if (!audio && !path.startsWith("/video")) { status(out, 404); return; }
             int q = path.indexOf("?pin=");
             int code = checkPin(q < 0 ? "" : path.substring(q + 5));
             if (code != 200) { status(out, code); return; }
+            if (audio) { streamAudio(out); return; }
             if (clients.incrementAndGet() > MAX_CLIENTS) {
                 clients.decrementAndGet();
                 status(out, 503);
@@ -129,6 +141,24 @@ public class StreamServer {
         } finally {
             sockets.remove(s);
             try { s.close(); } catch (IOException ignored) { }
+        }
+    }
+
+    private void streamAudio(OutputStream out) throws IOException, InterruptedException {
+        if (listeners.size() >= MAX_CLIENTS) { status(out, 503); return; }
+        BlockingQueue<byte[]> q = new ArrayBlockingQueue<>(25);
+        listeners.add(q);
+        try {
+            write(out, "HTTP/1.0 200 OK\r\nContent-Type: audio/L16;rate=16000;channels=1\r\n\r\n");
+            out.flush();
+            while (running) {
+                byte[] pcm = q.poll(1, TimeUnit.SECONDS);
+                if (pcm == null) continue;
+                out.write(pcm);
+                out.flush();
+            }
+        } finally {
+            listeners.remove(q);
         }
     }
 

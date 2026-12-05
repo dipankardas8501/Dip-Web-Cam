@@ -46,8 +46,21 @@ The first time, the PC app downloads Google's platform-tools (needs internet).
 ## Not connected?
 Keep the phone app on screen, put both on the same network, turn off VPNs, or use USB.
 
+## Phone microphone
+Windows needs a virtual audio driver to treat the sound as a microphone. It is not bundled: install
+[VB-CABLE](https://vb-audio.com/Cable/) (donationware), restart the PC, tick **Phone microphone**,
+and choose **CABLE Output** as the microphone in your app. Allow microphone access on the phone.
+
+## Phone to phone
+Put both phones on the same Wi-Fi or one phone's hotspot and open the app on both. On one, tap
+**View phone** and type the other's IP and PIN. Do the same on the other for two-way viewing.
+Use headphones, or keep the phones apart, to avoid echo.
+
+## Orange or patterned picture
+Keep the PC app open: it shows "Phone not connected" until video arrives. If the PC app shows your
+video but one program does not, restart that program or try a browser, and report which program.
+
 ## Limits
-- Video only, no microphone.
 - Keep the phone app open and the screen on.
 - The stream is **not encrypted**. The PIN stops casual access, but use trusted networks only.
 - The camera is a DirectShow device. Apps that only use Media Foundation (such as the Windows

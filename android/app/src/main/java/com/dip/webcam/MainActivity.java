@@ -8,19 +8,29 @@ import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.ImageFormat;
 import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
 import android.graphics.YuvImage;
 import android.hardware.Camera;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.AudioTrack;
+import android.media.MediaRecorder;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.TextureView;
+import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -32,10 +42,12 @@ import com.google.zxing.common.HybridBinarizer;
 import com.google.zxing.qrcode.QRCodeReader;
 
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
+import java.net.Socket;
 import java.security.SecureRandom;
 import java.util.Collections;
 import java.util.Locale;
@@ -52,6 +64,9 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     private int frames;
     private boolean pairing;
     private long nextScan;
+    private FrameLayout root;
+    private View watching;
+    private Socket videoSocket, audioSocket;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -65,7 +80,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             prefs.edit().putString("pin", pin).apply();
         }
 
-        FrameLayout root = new FrameLayout(this);
+        root = new FrameLayout(this);
         preview = new TextureView(this);
         preview.setSurfaceTextureListener(this);
         root.addView(preview);
@@ -90,8 +105,137 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         addButton(bar, "Copy PIN", () -> copy("PIN", pin));
         addButton(bar, "Share", this::share);
         addButton(bar, "Hotspot", this::openHotspotSettings);
-        root.addView(bar, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+        addButton(bar, "View phone", this::askOtherPhone);
+        android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(this);
+        scroll.addView(bar);
+        root.addView(scroll, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
         setContentView(root);
+    }
+
+    /** Records only while someone is listening. The thread ends when the server is replaced. */
+    private void startMicrophone(final StreamServer target) {
+        if (Build.VERSION.SDK_INT >= 23
+                && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        new Thread(() -> {
+            AudioRecord mic = null;
+            byte[] buf = new byte[640];
+            try {
+                while (server == target) {
+                    if (!target.hasAudioClients()) {
+                        if (mic != null) { mic.release(); mic = null; }
+                        Thread.sleep(200);
+                        continue;
+                    }
+                    if (mic == null) {
+                        int min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO,
+                                AudioFormat.ENCODING_PCM_16BIT);
+                        mic = new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16000,
+                                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                                Math.max(min, 3200));
+                        mic.startRecording();
+                    }
+                    int n = mic.read(buf, 0, buf.length);
+                    if (n > 0) target.publishAudio(java.util.Arrays.copyOf(buf, n));
+                    else Thread.sleep(100);
+                }
+            } catch (InterruptedException | RuntimeException ignored) {
+                // Microphone unavailable; video keeps working.
+            } finally {
+                if (mic != null) mic.release();
+            }
+        }).start();
+    }
+
+    private void askOtherPhone() {
+        final EditText text = new EditText(this);
+        text.setHint("Other phone's IP and PIN, e.g. 192.168.43.5 123456");
+        new AlertDialog.Builder(this)
+                .setTitle("View another phone")
+                .setView(text)
+                .setPositiveButton("View", (d, which) -> {
+                    String[] parts = text.getText().toString().trim().split("\\s+");
+                    if (parts.length == 2 && parts[1].matches("\\d{6}")) watch(parts[0], parts[1]);
+                    else Toast.makeText(this, "Type the IP, a space, then the PIN.", Toast.LENGTH_LONG).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** Shows the other phone over our own preview, which keeps streaming underneath. */
+    private void watch(String ip, String pin) {
+        stopWatching();
+        FrameLayout screen = new FrameLayout(this);
+        screen.setBackgroundColor(0xFF000000);
+        screen.setClickable(true);
+        ImageView picture = new ImageView(this);
+        screen.addView(picture);
+        Button close = new Button(this);
+        close.setText("Close");
+        close.setOnClickListener(v -> stopWatching());
+        screen.addView(close, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END));
+        root.addView(screen);
+        watching = screen;
+
+        final Socket video = videoSocket = new Socket();
+        final Socket sound = audioSocket = new Socket();
+        new Thread(() -> {
+            try {
+                DataInputStream in = Viewer.open(video, ip, "/video", pin);
+                new Thread(() -> playAudio(sound, ip, pin)).start();
+                while (watching == screen) {
+                    byte[] jpeg = Viewer.nextFrame(in);
+                    Bitmap bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+                    // Wait for the screen to take each picture so they cannot pile up.
+                    final java.util.concurrent.CountDownLatch shown = new java.util.concurrent.CountDownLatch(1);
+                    runOnUiThread(() -> { picture.setImageBitmap(bitmap); shown.countDown(); });
+                    shown.await();
+                }
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (watching != screen) return;
+                    stopWatching();
+                    Toast.makeText(this, "Could not view: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        }).start();
+    }
+
+    private void playAudio(Socket socket, String ip, String pin) {
+        AudioTrack track = null;
+        try {
+            DataInputStream in = Viewer.open(socket, ip, "/audio", pin);
+            int min = AudioTrack.getMinBufferSize(16000, AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT);
+            track = new AudioTrack.Builder()
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA).build())
+                    .setAudioFormat(new AudioFormat.Builder().setSampleRate(16000)
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setBufferSizeInBytes(Math.max(min, 6400))
+                    .build();
+            track.play();
+            byte[] buf = new byte[640];
+            while (!socket.isClosed()) {
+                in.readFully(buf);
+                track.write(buf, 0, buf.length);
+            }
+        } catch (Exception ignored) {
+            // No sound (microphone not allowed there, or viewing closed).
+        } finally {
+            if (track != null) track.release();
+        }
+    }
+
+    private void stopWatching() {
+        if (watching == null) return;
+        root.removeView(watching);
+        watching = null;
+        for (Socket s : new Socket[]{videoSocket, audioSocket}) {
+            try { s.close(); } catch (IOException ignored) { }
+        }
     }
 
     private void addButton(LinearLayout bar, String label, Runnable action) {
@@ -154,12 +298,20 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             info.setText("Allow camera access to use this app.");
             if (!asked) {
                 asked = true;
-                requestPermissions(new String[]{Manifest.permission.CAMERA}, 1);
+                requestPermissions(new String[]{Manifest.permission.CAMERA,
+                        Manifest.permission.RECORD_AUDIO}, 1);
             }
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 23 && !asked
+                && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            asked = true;
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
             return;
         }
         startServer();
         openCamera();
+        if (server != null) startMicrophone(server);
     }
 
     private boolean asked;
@@ -168,6 +320,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     protected void onPause() {
         closeCamera();
         info.removeCallbacks(refresh);
+        stopWatching();
         if (server != null) server.stop();
         server = null;
         super.onPause();

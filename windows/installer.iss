@@ -1,7 +1,7 @@
 ; Installs the app and registers the bundled virtual camera driver (Unity Capture).
 [Setup]
 AppName=Dip Web Cam
-AppVersion=1.3
+AppVersion=1.4
 DefaultDirName={autopf}\Dip Web Cam
 DefaultGroupName=Dip Web Cam
 PrivilegesRequired=admin

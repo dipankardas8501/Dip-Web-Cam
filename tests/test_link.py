@@ -38,6 +38,17 @@ class LinkTest(unittest.TestCase):
             self.assertEqual(next(stream), self.jpeg)
         stream.close()
 
+    def test_2b_audio(self):
+        chunk = next(receiver.audio("127.0.0.1", "123456"))
+        self.assertEqual(chunk, b"\x07" * len(chunk))
+
+    def test_2c_phone_watches_phone(self):
+        subprocess.run(["javac", "-d", self.tmp.name, "-cp", self.tmp.name,
+                        os.path.join(ROOT, "android/app/src/main/java/com/dip/webcam/Viewer.java"),
+                        os.path.join(ROOT, "tests/ViewClient.java")], check=True)
+        subprocess.run(["java", "-cp", self.tmp.name, "com.dip.webcam.ViewClient",
+                        os.path.join(self.tmp.name, "f.jpg")], check=True, timeout=30)
+
     def test_3_wrong_pin_then_lockout(self):
         for _ in range(5):
             with self.assertRaisesRegex(receiver.PinError, "Wrong PIN"):

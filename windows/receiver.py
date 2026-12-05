@@ -124,6 +124,23 @@ def discover(timeout=1.5, targets=None):
     return list(found.values())
 
 
+def audio(host, pin, port=HTTP_PORT, timeout=8):
+    """Yield 16 kHz mono 16-bit sound from the phone's microphone."""
+    conn = http.client.HTTPConnection(host, port, timeout=timeout)
+    try:
+        conn.request("GET", "/audio?pin=" + pin)
+        res = conn.getresponse()
+        if res.status != 200:
+            raise ConnectionError("Phone refused audio (%d)." % res.status)
+        while True:
+            data = res.read(640)
+            if not data:
+                return
+            yield data
+    finally:
+        conn.close()
+
+
 def frames(host, pin, port=HTTP_PORT, timeout=8):
     """Yield JPEG frames from the phone until the connection ends."""
     conn = http.client.HTTPConnection(host, port, timeout=timeout)
