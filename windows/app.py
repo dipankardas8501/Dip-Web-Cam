@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import sys
 import threading
 import tkinter as tk
 from tkinter import ttk
@@ -34,10 +35,11 @@ def open_virtual_camera():
     if pyvirtualcam is None:
         return None, "Preview only: virtual camera support is missing."
     try:
-        cam = pyvirtualcam.Camera(width=SIZE[0], height=SIZE[1], fps=30)
+        cam = pyvirtualcam.Camera(width=SIZE[0], height=SIZE[1], fps=30,
+                                 backend="unitycapture", device="Dip Web Cam")
         return cam, "Webcam ready. Choose '%s' in your browser or app." % cam.device
     except Exception:
-        return None, "Preview only: install OBS Studio, then reconnect (see README)."
+        return None, "Preview only: camera driver missing. Run DipWebCam-Setup.exe again."
 
 
 class App:
@@ -174,6 +176,12 @@ class App:
 
 
 if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        # Used by the build to prove the packaged app can open the installed camera.
+        cam = open_virtual_camera()[0]
+        if cam:
+            cam.close()
+        sys.exit(0 if cam else 1)
     window = tk.Tk()
     App(window)
     window.mainloop()
